@@ -53,6 +53,12 @@
       metas[i].setAttribute('content', c);
     }
   }
+  // 字体大小：'m' 标准 / 'l' 大 / 'xl' 特大 → <html data-font>，整页一起放大（css 里用 zoom）
+  function applyFont(f) {
+    if (f === 'l' || f === 'xl') document.documentElement.setAttribute('data-font', f);
+    else document.documentElement.removeAttribute('data-font');
+  }
+  applyFont(Store.settings().fontSize);
 
   /* ---------- 路由（用 # 地址，file:// 也能用） ---------- */
   var currentTab = 'learn';
@@ -339,34 +345,35 @@
       days.push({ d: d, n: n, label: i === 0 ? '今天' : '周' + '日一二三四五六'.charAt(T.toDate(d).getDay()) });
     }
     var html = '<header class="top"><h1>我的</h1></header>';
-    html += '<section class="stats">' +
+    // 学习概况：三个数字 + 最近 7 天（合成一张卡片）
+    html += '<section class="card overview"><div class="ov-stats">' +
       '<div class="stat"><b>' + streak + '</b><span>连续天数</span></div>' +
       '<div class="stat"><b>' + t.seen + '</b><span>已学单词</span></div>' +
-      '<div class="stat"><b>' + t.mastered + '</b><span>已掌握</span></div></section>';
-    html += '<section class="card week"><div class="card-title">最近 7 天学习的卡片</div><div class="week-bars">' +
+      '<div class="stat"><b>' + t.mastered + '</b><span>已掌握</span></div></div>' +
+      '<div class="ov-week"><div class="ov-title">最近 7 天学了几张卡片</div><div class="week-bars">' +
       days.map(function (x) {
         return '<div class="wb' + (x.d === today ? ' today' : '') + '"><span class="wb-n">' + (x.n || '') + '</span>' +
           '<div class="wb-col"><i style="height:' + (x.n ? Math.max(6, Math.round(x.n / max * 100)) : 0) + '%"></i></div>' +
           '<span class="wb-l">' + x.label + '</span></div>';
-      }).join('') + '</div></section>';
+      }).join('') + '</div></div></section>';
 
-    html += '<h2 class="section-title">设置</h2><section class="card settings">' +
+    // 学习
+    html += '<h2 class="section-title">学习</h2><section class="card settings">' +
       '<a class="set-row set-link" href="#/books"><div class="set-k">课本<small>' + esc(SRS.currentBook().titleZh) + '</small></div>' +
       '<span class="set-go">换一本' + I.chev + '</span></a>' +
-      '<div class="set-row col"><div class="set-k">学习方式<small>' + (st.mode === 'view' ? '只看：每张卡全部显示，按“下一个”' : '四选一：看西语和例句，从 4 个中文意思里选；选错的词会多出现几次') + '</small></div>' +
-      seg('mode', [['shanbay', '四选一（推荐）'], ['view', '只看']], st.mode) + '</div>' +
-      '<div class="set-row col"><div class="set-k">外观</div>' + seg('theme', [['system', '跟随系统'], ['light', '白色'], ['dark', '黑色']], st.theme) + '</div>' +
-      '<div class="set-row col"><div class="set-k">每天学几个新词</div>' + seg('newPerDay', [[5, '5'], [10, '10'], [15, '15'], [20, '20']], st.newPerDay) + '</div>' +
-      '<div class="set-row col"><div class="set-k">朗读速度</div>' + seg('rate', [['vslow', '很慢'], ['slow', '慢'], ['normal', '正常']], st.rate) + '</div>' +
-      '<div class="set-row"><div class="set-k">自动朗读<small>每张卡片出现时先读一遍</small></div>' +
-      '<button class="switch' + (st.autoplay ? ' on' : '') + '" role="switch" aria-checked="' + !!st.autoplay + '" aria-label="自动朗读" data-act="toggle-autoplay"><i></i></button></div>' +
-      '<div class="set-row"><div class="set-k">按键声音<small>点按钮时轻轻“嗒”一声</small></div>' +
-      '<button class="switch' + (st.sound ? ' on' : '') + '" role="switch" aria-checked="' + !!st.sound + '" aria-label="按键声音" data-act="toggle-sound"><i></i></button></div>' +
-      (Sfx && Sfx.canVibrate() ?
-        '<div class="set-row"><div class="set-k">震动<small>点按钮时轻轻震一下</small></div>' +
-        '<button class="switch' + (st.vibrate ? ' on' : '') + '" role="switch" aria-checked="' + !!st.vibrate + '" aria-label="震动" data-act="toggle-vibrate"><i></i></button></div>' : '') +
+      segRow('每天学几个新词', '', 'newPerDay', [[5, '5'], [10, '10'], [15, '15'], [20, '20']], st.newPerDay) +
+      '<div class="set-row col"><div class="set-k">学习方式<small>' + (st.mode === 'view' ? '只看：直接看答案，按“下一个”' : '四选一（推荐）：从 4 个中文意思里选，选错的词会多出现几次') + '</small></div>' +
+      seg('mode', [['shanbay', '四选一'], ['view', '只看']], st.mode) + '</div>' +
       '</section>';
-    html += voiceSection();
+    // 朗读
+    html += voiceSection(st);
+    // 显示和声音
+    html += '<h2 class="section-title">显示和声音</h2><section class="card settings">' +
+      segRow('外观', '', 'theme', [['system', '跟随系统'], ['light', '白色'], ['dark', '黑色']], st.theme) +
+      segRow('字体大小', '', 'fontSize', [['m', '标准'], ['l', '大'], ['xl', '特大']], st.fontSize) +
+      switchRow('按键声音', '点按钮时轻轻“嗒”一声', 'toggle-sound', st.sound) +
+      (Sfx && Sfx.canVibrate() ? switchRow('震动', '点按钮时轻轻震一下', 'toggle-vibrate', st.vibrate) : '') +
+      '</section>';
     html += cloudSection();
     html += voiceBanner();
     if (!Store.ok()) html += '<div class="notice">这个浏览器现在不能保存进度（可能是无痕模式），关掉后进度会丢失。</div>';
@@ -374,29 +381,48 @@
     view.innerHTML = html;
   }
 
-  /* ---------- 发音测试（找出 iPhone 上哪种方法能变慢） ---------- */
-  var voiceDiagOpen = false;
+  // 一行：左边名字，右边小的分段按钮（选项短时用；放不下会自动换到下一行）
+  function segRow(label, sub, k, opts, cur) {
+    return '<div class="set-row seg-row"><div class="set-k">' + label + (sub ? '<small>' + sub + '</small>' : '') + '</div>' +
+      seg(k, opts, cur).replace('class="seg"', 'class="seg sm"') + '</div>';
+  }
+  function switchRow(label, sub, act, on) {
+    return '<div class="set-row"><div class="set-k">' + label + (sub ? '<small>' + sub + '</small>' : '') + '</div>' +
+      '<button class="switch' + (on ? ' on' : '') + '" role="switch" aria-checked="' + !!on + '" aria-label="' + label + '" data-act="' + act + '"><i></i></button></div>';
+  }
+  // 声音名字去掉 “Microsoft … - Spanish (Mexico)” 这些长尾巴：只留 Sabina
+  function shortVoice(name) {
+    var s = String(name || '').replace(/^(Microsoft|Google|Apple)\s+/i, '').replace(/\s*[-–(].*$/, '').replace(/\s+Online.*$/i, '').trim();
+    return s || String(name || '');
+  }
 
-  // “发音”：当前声音 + 所有西语声音的列表（点一下 = 选中并试听）+ 更多测试
-  function voiceSection() {
-    var html = '<h2 class="section-title">发音</h2><section class="card settings voices">' +
-      '<div class="set-row"><div class="set-k">现在用的声音<small>' +
-      (Speech.voice() ? esc(Speech.voice().name) + ' · ' + esc(Speech.voiceLabel()) : (Speech.missing() ? '没有找到西班牙语发音' : '正在查找……')) +
-      '</small></div><button class="btn small" data-act="test-voice">试听</button></div>';
+  /* ---------- 朗读：现在的声音 + 试听；“换声音”展开列表（点一下 = 选中并试听） ---------- */
+  var voiceOpen = false;
+  function voiceSection(st) {
+    var v = Speech.voice();
+    var html = '<h2 class="section-title">朗读</h2><section class="card settings voices">' +
+      '<div class="set-row"><div class="set-k">声音<small>' +
+      (v ? esc(shortVoice(v.name)) + ' · ' + esc(Speech.voiceLabel()) : (Speech.missing() ? '没有找到西班牙语发音' : '正在查找……')) +
+      '</small></div><button class="btn small nowrap" data-act="test-voice">试听</button></div>';
     var list = Speech.voiceList();
-    if (list.length) {
-      var saved = Speech.savedVoice();
-      var savedFound = list.some(function (v) { return v.id === saved || v.name === saved; });
-      var auto = !saved || !savedFound;
-      html += '<p class="voice-hint">点一个声音试听：如果这句明显变慢，说明这个声音支持调速，选它就行。</p>' +
-        '<div class="voice-list" role="radiogroup">' +
-        voiceRow('', '自动选择（推荐拉美）', '', auto) +
-        list.map(function (v) {
-          return voiceRow(v.id, v.name, v.region + ' · ' + (v.local ? '本机' : '在线'), !auto && v.current);
-        }).join('') + '</div>';
+    if (list.length > 0) {
+      html += '<button class="set-row row-btn" data-act="voice-more" aria-expanded="' + voiceOpen + '">' +
+        '<span class="set-k">换声音<small>这台设备上有 ' + list.length + ' 个西语声音</small></span>' +
+        '<span class="chev' + (voiceOpen ? ' up' : '') + '">' + I.chev + '</span></button>';
+      if (voiceOpen) {
+        var saved = Speech.savedVoice();
+        var savedFound = list.some(function (x) { return x.id === saved || x.name === saved; });
+        var auto = !saved || !savedFound;
+        html += '<div class="voice-list" role="radiogroup">' +
+          voiceRow('', '自动选择（推荐拉美）', '', auto) +
+          list.map(function (x) {
+            return voiceRow(x.id, shortVoice(x.name), x.region + ' · ' + (x.local ? '本机' : '在线'), !auto && x.current);
+          }).join('') + '</div>' +
+          '<p class="voice-hint">点一个就会试听并选中。iPhone 还可以下载更多声音：设置 → 辅助功能 → 朗读内容 → 声音 → 西班牙语。</p>';
+      }
     }
-    html += '<p class="voice-hint">iPhone 可以下载更多声音：设置 → 辅助功能 → 朗读内容 → 声音 → 西班牙语（例如 Paulina、Mónica、Juan），下载后重新打开 App。</p>';
-    html += voiceDiag();
+    html += segRow('朗读速度', '', 'rate', [['vslow', '很慢'], ['slow', '慢'], ['normal', '正常']], st.rate) +
+      switchRow('自动朗读', '每张卡片出现时先读一遍', 'toggle-autoplay', st.autoplay);
     return html + '</section>';
   }
   function voiceRow(id, name, sub, on) {
@@ -405,23 +431,6 @@
       '<span class="vr-main"><span class="vr-name">' + esc(name) + '</span>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</span></button>';
   }
 
-  function voiceDiag() {
-    var html = '<button class="set-row row-btn" data-act="voice-diag-open" aria-expanded="' + voiceDiagOpen + '">' +
-      '<span class="set-k">更多测试<small>语速调不慢时，用这里找原因</small></span>' +
-      '<span class="chev' + (voiceDiagOpen ? ' up' : '') + '">' + I.chev + '</span></button>';
-    if (!voiceDiagOpen) return html;
-    var v = Speech.voiceInfo();
-    html += '<div class="diag">' +
-      '<p class="diag-info">' + (v ? '声音：' + esc(v.name) + ' · ' + esc(v.lang) + ' · ' + (v.local ? '本机语音' : '在线语音') : '没有找到西班牙语声音') + '</p>' +
-      '<p class="diag-note">每个按钮都读“Buenos días, ¿cómo estás?”，A、B、C 都用很慢的语速 0.35。</p>' +
-      '<div class="diag-btns">' +
-      '<button class="btn outline" data-act="voice-diag" data-m="A">A 现在的方法</button>' +
-      '<button class="btn outline" data-act="voice-diag" data-m="B">B 不指定声音</button>' +
-      '<button class="btn outline" data-act="voice-diag" data-m="C">C 先设语速</button>' +
-      '<button class="btn outline" data-act="voice-diag" data-m="D">D 一个词一个词</button></div>' +
-      '<p class="diag-note">如果 A 和正常语速一样快，说明这个声音不支持调速。</p></div>';
-    return html;
-  }
 
   /* ---------- 账号同步（“我的”页） ---------- */
   var Cloud = Ene.Cloud || null;
@@ -1067,7 +1076,7 @@
   var gestureEvent = null; // 当前正在处理的用户操作（给结束页的“叮—咚”判断是不是真的用户操作）
   function markGesture(e) { gestureEvent = e; setTimeout(function () { if (gestureEvent === e) gestureEvent = null; }, 0); }
   var TAP_ACTS = ['next', 'prev', 'start', 'extra', 'review', 'pick-book', 'unit-learn', 'review-mix', 'continue', 'exit',
-    'set', 'conj', 'cj-tab', 'cj-close', 'toggle-autoplay', 'toggle-sound', 'toggle-vibrate', 'cloud-open', 'voice-diag-open'];
+    'set', 'conj', 'cj-tab', 'cj-close', 'toggle-autoplay', 'toggle-sound', 'toggle-vibrate', 'cloud-open', 'voice-more'];
   document.addEventListener('click', function (e) {
     markGesture(e);
     if (!Sfx || !e.target.closest) return;
@@ -1128,6 +1137,7 @@
         Store.setSetting(k, v);
         if (k === 'rate') Speech.speak('Hola, ¿cómo estás?', v, 'sentence');
         if (k === 'theme') applyTheme(v);
+        if (k === 'fontSize') applyFont(v);
         renderMe();
         break;
       }
@@ -1136,14 +1146,11 @@
         if (!Speech.speak('Hola, ¿cómo estás?', null, 'sentence')) toast('现在不能朗读');
         else if (Speech.missing()) toast('没有找到西班牙语发音，请先添加');
         break;
-      case 'voice-diag-open': voiceDiagOpen = !voiceDiagOpen; renderMe(); break;
+      case 'voice-more': voiceOpen = !voiceOpen; renderMe(); break;
       case 'voice-pick':
         // 先在点击里同步试听（iPhone 要求），再重画列表
         if (!Speech.choose(el.getAttribute('data-v'))) toast('现在不能朗读');
         renderMe();
-        break;
-      case 'voice-diag':
-        if (!Speech.test(el.getAttribute('data-m'))) toast('现在不能朗读');
         break;
       // 学习环节
       case 'say': e.stopPropagation(); speakCurrent('word'); break;

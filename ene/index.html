@@ -19,6 +19,8 @@
           var m = document.querySelectorAll('meta[name="theme-color"]');
           for (var i = 0; i < m.length; i++) m[i].setAttribute('content', t === 'dark' ? '#000000' : '#FFFFFF');
         }
+        // 字体大小（我的 → 显示和声音）
+        if (s.fontSize === 'l' || s.fontSize === 'xl') document.documentElement.setAttribute('data-font', s.fontSize);
       } catch (e) {}
     })();
   </script>

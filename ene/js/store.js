@@ -37,8 +37,9 @@
   // voice：选中的朗读声音（voiceURI，没有就用名字）；'' = 自动选择（推荐拉美）
   // sound：按键声音；vibrate：震动（只在支持的安卓手机上有用）
   // mode：学习方式 'shanbay' 扇贝式（默认）/ 'view' 只看
-  // reviewBatch：一轮最多复习几个到期的词（10 / 20 / 50，0 = 全部）
-  var DEFAULT_SETTINGS = { newPerDay: 10, rate: 'slow', autoplay: true, theme: 'system', voice: '', sound: true, vibrate: true, mode: 'shanbay', reviewBatch: 20, book: '', variant: 'latam' };
+  // reviewBatch / variant：旧设置（复习改成每天一组、口语已删除），留着不用
+  // fontSize：字体大小 'm' 标准 / 'l' 大 / 'xl' 特大
+  var DEFAULT_SETTINGS = { newPerDay: 10, rate: 'slow', autoplay: true, theme: 'system', voice: '', sound: true, vibrate: true, mode: 'shanbay', reviewBatch: 20, book: '', variant: 'latam', fontSize: 'm' };
   // book：现在学的课本（'' = 还没选，第一次打开先选书）
   // variant：口语课的西语变体 'latam' 拉美（默认）/ 'es' 西班牙半岛
 
