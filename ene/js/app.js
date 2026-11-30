@@ -597,12 +597,12 @@
   }
 
   /* ---------- 动词变位表（从底部滑上来） ---------- */
-  var cj = null;   // { w, t, tab }
+  var cj = null;   // { w, t }（2026-11-30 用户：5 个时态一起列出来，不用切换）
   var GUSTAR_P = ['(a mí)', '(a ti)', '(a él / ella / usted)', '(a nosotros)', '(a ellos / ustedes)'];
   function openConj(w) {
     var t = Ene.Conj && Ene.Conj.table(w);
     if (!t) return;
-    cj = { w: w, t: t, tab: cj && cj.w === w ? cj.tab : 0 };
+    cj = { w: w, t: t };
     var m = document.getElementById('cj');
     if (!m) { m = document.createElement('div'); m.id = 'cj'; m.className = 'cj-mask'; document.body.appendChild(m); }
     renderConj();
@@ -613,22 +613,24 @@
   function renderConj() {
     var m = document.getElementById('cj');
     if (!m || !cj) return;
-    var t = cj.t, r = t.rows[cj.tab], P = Ene.Conj.persons;
-    var list = r.forms.map(function (f, p) {
-      var who = t.kind === 'impersonal' ? '' : t.kind === 'third' ? ['它（一个）', '它们（几个）'][p] : P[p].zh + ' <i lang="es">' + esc(t.kind === 'gustar' ? GUSTAR_P[p] : P[p].es) + '</i>';
-      return '<li' + (f === '—' ? ' class="none"' : ' class="tap" data-act="cj-say" data-i="' + p + '" role="button"') + '>' +
-        (who ? '<span class="cj-p">' + who + '</span>' : '') + '<b lang="es">' + esc(f) + '</b></li>';
+    var t = cj.t, P = Ene.Conj.persons;
+    // 每个时态一块：标题（中文名 + 什么时候用）+ 5 行（谁 → 变位）
+    var blocks = t.rows.map(function (r, ti) {
+      var list = r.forms.map(function (f, p) {
+        var who = t.kind === 'impersonal' ? '' : t.kind === 'third' ? ['它（一个）', '它们（几个）'][p] : P[p].zh + ' <i lang="es">' + esc(t.kind === 'gustar' ? GUSTAR_P[p] : P[p].es) + '</i>';
+        return '<li' + (f === '—' ? ' class="none"' : ' class="tap" data-act="cj-say" data-t="' + ti + '" data-i="' + p + '" role="button"') + '>' +
+          (who ? '<span class="cj-p">' + who + '</span>' : '') + '<b lang="es">' + esc(f) + '</b></li>';
+      }).join('');
+      return '<section class="cj-block"><h3 class="cj-tense">' + esc(r.zh) + '<small>' + esc(r.hint) + '</small></h3>' +
+        '<ul class="cj-list' + (t.kind === 'impersonal' ? ' one' : '') + '">' + list + '</ul></section>';
     }).join('');
-    m.innerHTML = '<div class="cj-sheet" role="dialog" aria-modal="true" aria-label="动词变位">' +
+    m.innerHTML = '<div class="cj-sheet full" role="dialog" aria-modal="true" aria-label="动词变位">' +
       '<div class="cj-head"><div><div class="cj-inf" lang="es">' + esc(cj.w.es) + '</div><div class="cj-zh">' + esc(cj.w.zh) + '</div></div>' +
       '<button class="icon-btn" data-act="cj-close" aria-label="关闭">' + I.close + '</button></div>' +
-      '<div class="cj-tabs">' + t.rows.map(function (x, i) {
-        return '<button class="cj-tab' + (i === cj.tab ? ' on' : '') + '" data-act="cj-tab" data-i="' + i + '">' + esc(x.zh) + '</button>';
-      }).join('') + '</div>' +
-      '<p class="cj-hint">' + esc(r.hint) + '</p>' +
-      '<ul class="cj-list' + (t.kind === 'impersonal' ? ' one' : '') + '">' + list + '</ul>' +
+      '<div class="cj-scroll">' +
       (t.note ? '<p class="cj-note">' + esc(t.note) + '</p>' : '') +
-      '<p class="cj-tip">点一行可以听发音</p></div>';
+      '<p class="cj-tip">点一行可以听发音 · 往下划看全部 ' + t.rows.length + ' 个时态</p>' +
+      blocks + '</div></div>';
   }
   function closeConj() {
     var m = document.getElementById('cj');
@@ -1072,7 +1074,7 @@
   var gestureEvent = null; // 当前正在处理的用户操作（给结束页的“叮—咚”判断是不是真的用户操作）
   function markGesture(e) { gestureEvent = e; setTimeout(function () { if (gestureEvent === e) gestureEvent = null; }, 0); }
   var TAP_ACTS = ['next', 'prev', 'start', 'extra', 'review', 'pick-book', 'unit-learn', 'review-mix', 'continue', 'exit',
-    'set', 'conj', 'cj-tab', 'cj-close', 'toggle-autoplay', 'toggle-sound', 'toggle-vibrate', 'cloud-open', 'voice-more'];
+    'set', 'conj', 'cj-close', 'toggle-autoplay', 'toggle-sound', 'toggle-vibrate', 'cloud-open', 'voice-more'];
   document.addEventListener('click', function (e) {
     markGesture(e);
     if (!Sfx || !e.target.closest) return;
@@ -1114,10 +1116,10 @@
         if (cw) openConj(cw);
         break;
       }
-      case 'cj-tab': cj.tab = Number(el.getAttribute('data-i')); renderConj(); break;
       case 'cj-close': closeConj(); break;
       case 'cj-say': {
-        var f = cj && cj.t.rows[cj.tab].forms[Number(el.getAttribute('data-i'))];
+        var cr = cj && cj.t.rows[Number(el.getAttribute('data-t'))];
+        var f = cr && cr.forms[Number(el.getAttribute('data-i'))];
         if (f && f !== '—') Speech.speak(f, null, 'sentence');
         break;
       }
