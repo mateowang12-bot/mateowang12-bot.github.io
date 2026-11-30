@@ -698,11 +698,7 @@
 
   /* ---------- 四选一 ----------
    * 1 个正确的中文意思 + 3 个干扰项：先从同一个单元里挑同词性的，不够再挑同单元其他词性，再不够从同一级别里挑；中文意思不重复。 */
-  var POS_ABBR = { v: 'v.', adj: 'adj.', adv: 'adv.', pron: 'pron.', prep: 'prep.', conj: 'conj.', num: 'num.', interj: 'interj.', phr: '短语' };
-  function posAbbr(w) {
-    if (w.pos === 'n') return w.fem || w.gender === 'mf' ? 'm./f.' : w.gender === 'f' ? 'f.' : 'm.';
-    return POS_ABBR[w.pos] || '';
-  }
+  // 选项里的词性：2026-11-29 用户要淡色小标签、用中文（以前是 v. / interj. / m. / f.）
   function shuffle(a) {
     for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; }
     return a;
@@ -725,7 +721,7 @@
       take(lvl);
     }
     if (picks.length < 3) take(Data.order.map(Data.word));
-    return shuffle(picks.concat([w])).map(function (x) { return { id: x.id, text: (posAbbr(x) ? posAbbr(x) + ' ' : '') + x.zh, ok: x.id === w.id }; });
+    return shuffle(picks.concat([w])).map(function (x) { return { id: x.id, pos: Data.posLabel(x), text: x.zh, ok: x.id === w.id }; });
   }
 
   // 例句里把这个词加粗（找不到就不加粗）
@@ -786,7 +782,7 @@
             var cls = 'choice';
             if (q.picked >= 0) cls += c.ok ? ' ok' : (i === q.picked ? ' bad' : ' dim');
             return '<button class="' + cls + '" data-act="pick" data-i="' + i + '"' + (c.ok ? ' data-ok="1"' : '') +
-              (q.picked >= 0 ? ' disabled' : '') + '><span>' + esc(c.text) + '</span>' +
+              (q.picked >= 0 ? ' disabled' : '') + '><span>' + (c.pos ? '<small class="ch-pos">' + esc(c.pos) + '</small>' : '') + esc(c.text) + '</span>' +
               (q.picked >= 0 && c.ok ? '<i>' + I.check + '</i>' : '') + '</button>';
           }).join('') + '</div>' +
           '<button class="btn link dunno" data-act="dunno"' + (q.picked >= 0 ? ' disabled' : '') + '>不知道</button></div>';
