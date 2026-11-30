@@ -97,7 +97,8 @@
    *   'again'     复习词，这一轮不熟过 → 回到盒子 1（明天），lapses + 1
    *   'new'       新词（第一次没认出来，但后来没再错）→ 盒子 1（明天）
    *   'newMissed' 新词，这一轮不熟过 → 盒子 1（明天），lapses + 1
-   *   'newKnown'  新词，第一次就认识（本来就会）→ 盒子 3（7 天后） */
+   *   'newKnown'  新词，第一次就认识（本来就会）→ 盒子 3（7 天后）
+   *   'keep'      还没到期、被每日混合复习抽到的词，答对了 → 盒子和到期日都不变（不提前升格） */
   function grade(id, outcome) {
     var today = T.today();
     var r = rec(id);
@@ -111,10 +112,12 @@
       r.box = 3;
     } else if (outcome === 'new') {
       r.box = 1;
+    } else if (outcome === 'keep') {
+      // 不动盒子和到期日
     } else if (!r.easy) {
       r.box = Math.min((r.box || 0) + 1, MAX_BOX);
     }
-    if (!r.easy) r.due = T.addDays(today, INTERVALS[r.box - 1]);
+    if (!r.easy && outcome !== 'keep') r.due = T.addDays(today, INTERVALS[Math.max(1, r.box) - 1]);
     r.reps = (r.reps || 0) + 1;
     r.lastReview = T.now();
     Store.setWord(id, r);
@@ -158,6 +161,78 @@
       out.push(ids[i]);
     }
     return out;
+  }
+
+  /* ---------- 每日混合复习（2026-11-29 用户：复习要混在一起，一天复习词库里的几个词） ----------
+   * 每天固定一组 DAILY_N 个，从学过的词里挑：
+   *   1. 先放到期的词（最早到期的先放）；
+   *   2. 不够就从学过的词里随机补（越不熟越容易抽到；今天刚学 / 刚复习过的不抽）；
+   *   3. 全部打乱顺序（不同单元、不同课本混在一起）。
+   * 这一组当天不变（存在 localStorage，中途退出下次接着做），做完的记在 done 里。 */
+  var DAILY_N = 20, DAY_KEY = 'ene-review-day';
+  function shuffle(a) {
+    for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; }
+    return a;
+  }
+  // 按权重随机挑 n 个（不重复）
+  function pickWeighted(cands, n) {
+    var out = [], c = cands.slice();
+    while (out.length < n && c.length) {
+      var sum = 0, k;
+      for (k = 0; k < c.length; k++) sum += c[k].w;
+      var x = Math.random() * sum;
+      for (k = 0; k < c.length - 1; k++) { x -= c[k].w; if (x < 0) break; }
+      out.push(c[k].id); c.splice(k, 1);
+    }
+    return out;
+  }
+  // 混合一组：n 个，exclude = 不要的词 { id: 1 }
+  function buildMix(n, exclude) {
+    var today = T.today();
+    exclude = exclude || {};
+    var due = dueIds(today).filter(function (id) { return !exclude[id] && Data.word(id); }).slice(0, n);
+    var taken = {}; due.forEach(function (id) { taken[id] = 1; });
+    var cands = [];
+    Data.order.forEach(function (id) {
+      if (taken[id] || exclude[id] || !Data.word(id)) return;
+      var r = rec(id);
+      if (!r || r.easy) return;
+      if (r.lastReview && T.dayKey(r.lastReview) === today) return; // 今天刚学 / 刚复习过
+      cands.push({ id: id, w: (1 + (r.lapses || 0)) / ((r.box || 0) + 1) });
+    });
+    return shuffle(due.concat(pickWeighted(cands, n - due.length)));
+  }
+  function readDay() {
+    try { var d = JSON.parse(localStorage.getItem(DAY_KEY) || 'null'); if (d && d.date === T.today() && Array.isArray(d.ids)) return d; } catch (e) {}
+    return null;
+  }
+  function saveDay(d) { try { localStorage.setItem(DAY_KEY, JSON.stringify(d)); } catch (e) {} }
+  // 今天这一组：{ ids, total, done, left: [还没做的 id] }
+  function daily() {
+    var d = readDay();
+    if (!d) {
+      d = { date: T.today(), ids: buildMix(DAILY_N), done: [] };
+      if (d.ids.length) saveDay(d); // 还没学过词时不存，学了以后再生成
+    }
+    var ids = d.ids.filter(function (id) { return !!Data.word(id); });
+    var left = ids.filter(function (id) { return d.done.indexOf(id) < 0; });
+    return { ids: ids, total: ids.length, done: ids.length - left.length, left: left };
+  }
+  // 今天这一组里的某个词做完了
+  function dailyDone(id) {
+    var d = readDay();
+    if (d && d.ids.indexOf(id) >= 0 && d.done.indexOf(id) < 0) { d.done.push(id); saveDay(d); }
+  }
+  // 今天这一组做完以后“再来一组”：另外混合 DAILY_N 个（不和今天这一组重复）
+  function extraMix() {
+    var d = readDay(), ex = {};
+    if (d) d.ids.forEach(function (id) { ex[id] = 1; });
+    return buildMix(DAILY_N, ex);
+  }
+  function learnedCount() {
+    var n = 0;
+    Data.order.forEach(function (id) { var r = rec(id); if (r && !r.easy) n++; });
+    return n;
   }
 
   function newToday() { return Store.getLog().newWords; }
@@ -223,6 +298,11 @@
     answer: answer,
     dueIds: dueIds,
     newIds: newIds,
+    DAILY_N: DAILY_N,
+    daily: daily,
+    dailyDone: dailyDone,
+    extraMix: extraMix,
+    learnedCount: learnedCount,
     currentBook: currentBook,
     // 一本书的进度：总词数、学过、掌握
     bookStats: function (b) {

@@ -65,7 +65,6 @@
     if (page === 'books' || firstTime) { currentTab = firstTime ? 'books-first' : 'me'; renderBooks(firstTime); }
     else if (page === 'unit' && Data.unit(parts[1])) { currentTab = 'learn'; renderUnit(parts[1]); }
     else if (page === 'review') { currentTab = 'review'; renderReview(); }
-    else if (page === 'speak' && Ene.Speak) { currentTab = 'speak'; Ene.Speak.renderHome(view); }
     else if (page === 'me') { currentTab = 'me'; renderMe(); }
     else { currentTab = 'learn'; renderHome(); }
     var tabs = tabbar.querySelectorAll('[data-tab]');
@@ -117,11 +116,22 @@
     if (location.hash === hash) route(); else location.hash = hash;
   }
 
+  // 2026-11-29 用户删掉了口语模块：清掉手机上留下的识别模型（约 40MB，IndexedDB "/vosk"）和口语用的小记录，只做一次
+  (function cleanupSpeak() {
+    try {
+      if (localStorage.getItem('ene-speak-removed') === '1') return;
+      if (window.indexedDB) indexedDB.deleteDatabase('/vosk');
+      ['ene-asr-ok', 'ene-sr-broken', 'ene-sr-reuse', 'ene-sr-nocont'].forEach(function (k) { localStorage.removeItem(k); });
+      localStorage.setItem('ene-speak-removed', '1');
+    } catch (e) {}
+  })();
+  // 以前的口语地址 #/speak 直接回到学习页
+  if (/^#\/?speak/.test(location.hash)) { try { history.replaceState(null, '', '#/learn'); } catch (e) { location.hash = '#/learn'; } }
+
   function renderTabbar() {
     tabbar.innerHTML =
       '<a href="#/learn" data-tab="learn">' + I.book + '<span>学习</span></a>' +
       '<a href="#/review" data-tab="review">' + I.cycle + '<span>复习</span></a>' +
-      '<a href="#/speak" data-tab="speak">' + I.mic + '<span>口语</span></a>' +
       '<a href="#/me" data-tab="me">' + I.user + '<span>我的</span></a>';
   }
 
@@ -136,12 +146,12 @@
 
   /* ---------- 首页：学习 ---------- */
   function plan() {
-    var due = SRS.dueIds().length;
     var limit = Store.settings().newPerDay;
     var done = SRS.newToday();
     var left = Math.max(0, limit - done);
     var unseen = SRS.newIds(1).length;
-    return { due: due, limit: limit, done: done, left: unseen ? left : 0, unseen: unseen };
+    var d = SRS.daily();
+    return { rv: d, limit: limit, done: done, left: unseen ? left : 0, unseen: unseen };
   }
 
   function unitStatus(s) {
@@ -172,11 +182,9 @@
       '<span class="bk-change">换书' + I.chev + '</span></a>';
 
     var btn, hint;
-    if (p.due || p.left) {
-      btn = '<button class="btn primary big" data-act="start">开始学习</button>';
-      hint = !p.due ? '看完今天的新词就好'
-        : batchOf(p.due) < p.due ? '先复习 ' + batchOf(p.due) + ' 个到期的词，再学新词'
-        : '先复习到期的词，再学新词';
+    if (p.left) {
+      btn = '<button class="btn primary big" data-act="start">学新词（' + p.left + ' 个）</button>';
+      hint = '复习在下面的“复习”里，每天一组混合的词';
     } else if (p.unseen) {
       btn = '<button class="btn primary big" data-act="extra">再学 5 个新词</button>';
       hint = '今天的任务完成了，想多学一点也可以';
@@ -186,10 +194,11 @@
     }
     html += '<section class="card today">' +
       '<div class="today-head"><span class="today-title">今天的计划</span>' +
-      (p.due || p.left ? '' : '<span class="tag good">已完成</span>') + '</div>' +
-      '<div class="today-line">今天：新词 <b>' + p.done + '</b>/' + p.limit + ' · 待复习 <b>' + p.due + '</b></div>' +
+      (p.left || p.rv.left.length ? '' : '<span class="tag good">已完成</span>') + '</div>' +
+      '<div class="today-line">今天：新词 <b>' + p.done + '</b>/' + p.limit +
+      (p.rv.total ? ' · <a class="today-rv" href="#/review">复习 <b>' + p.rv.done + '</b>/' + p.rv.total + I.chev + '</a>' : '') + '</div>' +
       '<div class="today-bar"><i style="width:' + Math.min(100, Math.round(p.done / p.limit * 100)) + '%"></i></div>' +
-      batchPicker(p.due) + btn + '<p class="hint">' + hint + '</p></section>';
+      btn + '<p class="hint">' + hint + '</p></section>';
 
     // A1、A2，然后“专业场景”（不进每天的新词，自己点进去学），最后是其他级别（以后的 B1 等）
     var groups;
@@ -238,7 +247,6 @@
     var unseen = SRS.newIds(9999, id).length;
     var btn;
     if (unseen) btn = '<button class="btn primary big" data-act="unit-learn" data-unit="' + esc(id) + '">学这个单元</button>';
-    else if (s.due) btn = '<button class="btn primary big" data-act="unit-review" data-unit="' + esc(id) + '">复习本单元（' + batchOf(s.due) + ' 个）</button>';
     else btn = '<button class="btn big" disabled>这个单元的词都学过了</button>';
 
     var html = '<header class="top sub"><a class="icon-btn" href="#/learn" aria-label="返回">' + I.back + '</a>' +
@@ -265,47 +273,29 @@
   }
 
   /* ---------- 复习页 ---------- */
-  // 一轮复习几个词（0 = 全部）
-  function reviewBatch() {
-    var n = Number(Store.settings().reviewBatch);
-    return n > 0 ? n : 0;
-  }
-  function batchOf(n) { var b = reviewBatch(); return b ? Math.min(b, n) : n; }
-  // “一次复习 10 / 20 / 50 / 全部”（首页和复习页共用；到期词 ≤ 10 个时不显示）
-  function batchPicker(due) {
-    if (due <= 10) return '';
-    var opts = [[10, '10 个'], [20, '20 个'], [50, '50 个'], [0, '全部']].filter(function (o) { return o[0] === 0 || o[0] < due; });
-    return '<div class="rv-pick"><div class="rv-pick-t">一次复习</div>' + seg('reviewBatch', opts, reviewBatch()) + '</div>';
+  /* 复习页（2026-11-29 改）：每天一组 20 个，学过的词混在一起（先放到期的，不够随机补，顺序打乱） */
+  function reviewHero() {
+    var d = SRS.daily();
+    if (!d.total) {
+      return '<section class="card review-hero"><div class="big-num">0</div><div class="big-label">还没有学过的词</div>' +
+        '<a class="btn primary big" href="#/learn">先去学几个新词</a>' +
+        '<p class="hint">学过的词会每天混在一起，挑 ' + SRS.DAILY_N + ' 个来复习。</p></section>';
+    }
+    var finished = !d.left.length;
+    return '<section class="card review-hero">' +
+      '<div class="big-num">' + d.done + '<small> / ' + d.total + '</small></div>' +
+      '<div class="big-label">' + (finished ? '今天的复习做完了' : '今天的复习') + '</div>' +
+      '<div class="today-bar"><i style="width:' + Math.round(d.done / d.total * 100) + '%"></i></div>' +
+      (finished ? '<button class="btn primary big" data-act="review-mix">再来一组</button>'
+        : '<button class="btn primary big" data-act="review">' + (d.done ? '继续复习（还剩 ' + d.left.length + ' 个）' : '开始今天的复习') + '</button>') +
+      '<p class="hint">' + (finished ? '想多练可以再来一组，也可以明天再来'
+        : '学过的词混在一起：先复习到期的，再随机抽几个，不分单元') + '</p>' +
+      (SRS.weakCount() ? '<p class="hint">不熟的词：' + SRS.weakCount() + ' 个（错过、还在前两格），会更常被抽到</p>' : '') + '</section>';
   }
 
   function renderReview() {
-    var due = SRS.dueIds().length;
     var c = SRS.boxCounts();
-    var tomorrow = SRS.dueIds(T.addDays(T.today(), 1)).length - due;
-    var html = '<header class="top"><h1>复习</h1></header>';
-    var pick = batchPicker(due);
-    var n = batchOf(due);
-    html += '<section class="card review-hero">' +
-      '<div class="big-num">' + due + '</div><div class="big-label">今天要复习的词</div>' + pick +
-      (due ? '<button class="btn primary big" data-act="review">' + (n < due ? '复习 ' + n + ' 个' : '开始复习') + '</button>'
-        : '<button class="btn big" disabled>今天没有要复习的词</button>') +
-      '<p class="hint">' + (n < due ? '先复习最早到期的 ' + n + ' 个，学完可以再来一组'
-        : tomorrow > 0 ? '明天还有 ' + tomorrow + ' 个词到期' : '按时复习，记得更牢') + '</p>' +
-      (SRS.weakCount() ? '<p class="hint">不熟的词：' + SRS.weakCount() + ' 个（错过、还在前两格）</p>' : '') + '</section>';
-
-    // 按单元挑着复习：只列出有到期词的单元
-    var units = SRS.currentBook().units.map(function (u) { return { u: u, n: SRS.dueIds(null, u.id).length }; })
-      .filter(function (x) { return x.n > 0; });
-    if (units.length > 1) {
-      html += '<h2 class="section-title">按单元复习 <span>只复习某一个单元</span></h2><div class="units">' +
-        units.map(function (x) {
-          return '<button class="unit rv-unit" data-act="unit-review" data-unit="' + esc(x.u.id) + '">' +
-            '<div class="unit-no">' + x.u.no + '</div>' +
-            '<div class="unit-main"><div class="unit-title"><span class="zh">' + esc(x.u.titleZh) + '</span></div>' +
-            '<div class="unit-es" lang="es">' + esc(x.u.titleEs) + '</div></div>' +
-            '<span class="rv-n">' + x.n + ' 个</span></button>';
-        }).join('') + '</div>';
-    }
+    var html = '<header class="top"><h1>复习</h1></header>' + reviewHero();
 
     var rows = [];
     // 旧版留下的“看过还没升格”的词，有才显示
@@ -319,13 +309,13 @@
     if (c.easy) rows.push({ k: '不再复习', n: c.easy, d: '已掌握' });
     var max = 1; rows.forEach(function (r) { if (r.n > max) max = r.n; });
 
-    html += '<h2 class="section-title">记忆盒子 <span>每看一次升一格，间隔越来越长</span></h2><section class="card boxes">';
+    html += '<h2 class="section-title">记忆盒子 <span>到期复习答对升一格，间隔越来越长</span></h2><section class="card boxes">';
     rows.forEach(function (r, idx) {
       html += '<div class="box-row"><div class="box-k">' + r.k + (r.d ? '<small>' + r.d + '</small>' : '') + '</div>' +
         '<div class="box-bar"><i class="b' + idx + '" style="width:' + Math.round(r.n / max * 100) + '%"></i></div>' +
         '<div class="box-n">' + r.n + '</div></div>';
     });
-    html += '</section><p class="footnote">每个词看过一次就升一格，下次隔 1、3、7、14、30、60 天……再出现。隔 14 天以上就算“已掌握”。</p>';
+    html += '</section><p class="footnote">每个词到期复习答对就升一格，下次隔 1、3、7、14、30、60 天……再到期；答错回到第一格。没到期被随机抽到的词，答对不升格，答错回到第一格。隔 14 天以上就算“已掌握”。</p>';
     view.innerHTML = html;
   }
 
@@ -365,7 +355,6 @@
       '<span class="set-go">换一本' + I.chev + '</span></a>' +
       '<div class="set-row col"><div class="set-k">学习方式<small>' + (st.mode === 'view' ? '只看：每张卡全部显示，按“下一个”' : '四选一：看西语和例句，从 4 个中文意思里选；选错的词会多出现几次') + '</small></div>' +
       seg('mode', [['shanbay', '四选一（推荐）'], ['view', '只看']], st.mode) + '</div>' +
-      '<div class="set-row col"><div class="set-k">口语课说法<small>拉美（默认）/ 西班牙：只替换两边说法不一样的地方</small></div>' + seg('variant', [['latam', '拉美'], ['es', '西班牙']], st.variant) + '</div>' +
       '<div class="set-row col"><div class="set-k">外观</div>' + seg('theme', [['system', '跟随系统'], ['light', '白色'], ['dark', '黑色']], st.theme) + '</div>' +
       '<div class="set-row col"><div class="set-k">每天学几个新词</div>' + seg('newPerDay', [[5, '5'], [10, '10'], [15, '15'], [20, '20']], st.newPerDay) + '</div>' +
       '<div class="set-row col"><div class="set-k">朗读速度</div>' + seg('rate', [['vslow', '很慢'], ['slow', '慢'], ['normal', '正常']], st.rate) + '</div>' +
@@ -548,29 +537,29 @@
   function startSession(opts) {
     var reviews = [], news = [];
     var st = Store.settings();
+    // 2026-11-29：首页“开始学习”只学新词；复习统一在复习页（每天一组混合的词）
     if (opts.mode === 'all') {
-      reviews = SRS.dueIds();
       news = SRS.newIds(opts.extra ? opts.extra : SRS.newLeftToday());
-    } else if (opts.mode === 'review') {
-      reviews = SRS.dueIds();
+    } else if (opts.mode === 'review') {        // 今天这一组里还没做的
+      reviews = SRS.daily().left;
+    } else if (opts.mode === 'mix') {           // 做完今天这一组后“再来一组”
+      reviews = opts.ids || SRS.extraMix();
+      opts = { mode: 'mix', ids: reviews };
     } else if (opts.mode === 'unit') {
       news = SRS.newIds(st.newPerDay, opts.unitId);
-    } else if (opts.mode === 'unit-review') {
-      reviews = SRS.dueIds(null, opts.unitId);
     }
     var has = function (id) { return !!Data.word(id); };
     reviews = reviews.filter(has); news = news.filter(has);
-    // 复习的词一轮只拿一组（最早到期的在前），学完可以按“继续”再来一组
-    var batch = reviewBatch();
-    if (batch && reviews.length > batch) reviews = reviews.slice(0, batch);
-    if (!reviews.length && !news.length) { toast('现在没有要学的词'); return; }
+    if (!reviews.length && !news.length) { toast(opts.mode === 'review' || opts.mode === 'mix' ? '还没有可以复习的词，先去学几个新词吧' : '现在没有要学的词'); return; }
+    // 还没到期、被混合复习提前抽到的词：答对不升格（见 SRS.grade 'keep'）
+    var early = function (id) { return !SRS.isDue(Store.getWord(id)); };
     if (sbMode()) {
-      var mk = function (type) { return function (id) { return { id: id, type: type, need: type === 'new' ? 2 : 1, got: 0, shown: 0, first: null, missed: false, done: false }; }; };
+      var mk = function (type) { return function (id) { return { id: id, type: type, early: type === 'review' && early(id), need: type === 'new' ? 2 : 1, got: 0, shown: 0, first: null, missed: false, done: false }; }; };
       var words = reviews.map(mk('review')).concat(news.map(mk('new')));
       S = { sb: true, opts: opts, words: words, queue: words.map(function (_, i) { return i; }), pos: 0,
         side: 'front', hint: false, pending: null, history: [], peek: -1 };
     } else {
-      var q = reviews.map(function (id) { return { type: 'review', id: id }; })
+      var q = reviews.map(function (id) { return { type: 'review', id: id, early: early(id) }; })
         .concat(news.map(function (id) { return { type: 'new', id: id }; }));
       // viewed：这一轮里哪几张已经按过“下一个”；回到上一个再按“下一个”不会重复记
       S = { sb: false, opts: opts, queue: q, idx: 0, viewed: {} };
@@ -885,7 +874,11 @@
   function viewNext(drag) {
     var item = S.queue[S.idx];
     if (!item || S.ended) return;
-    if (Data.word(item.id) && !S.viewed[S.idx]) { S.viewed[S.idx] = true; SRS.view(item.id); }
+    if (Data.word(item.id) && !S.viewed[S.idx]) {
+      S.viewed[S.idx] = true;
+      if (item.early) SRS.grade(item.id, 'keep'); else SRS.view(item.id);
+      if (S.opts.mode === 'review') SRS.dailyDone(item.id);
+    }
     swapCard('next', function () {
       S.idx++;
       if (S.idx >= S.queue.length) renderEnd(); else renderCard(true);
@@ -938,9 +931,10 @@
   // 这个词在这一轮完成了 → 更新复习安排
   function sbFinish(info) {
     var outcome;
-    if (info.type === 'review') outcome = info.missed ? 'again' : 'up';
+    if (info.type === 'review') outcome = info.missed ? 'again' : info.early ? 'keep' : 'up';
     else outcome = info.missed ? 'newMissed' : (info.first === true ? 'newKnown' : 'new');
     SRS.grade(info.id, outcome);
+    if (S && S.opts.mode === 'review') SRS.dailyDone(info.id);
   }
 
   // 把当前卡的答案记下来（按“下一个”或退出时）
@@ -994,9 +988,8 @@
   function moreAvailable() {
     var o = S.opts;
     if (o.mode === 'unit') return SRS.newIds(1, o.unitId).length > 0;
-    if (o.mode === 'unit-review') return SRS.dueIds(null, o.unitId).length > 0;
-    if (o.mode === 'review') return SRS.dueIds().length > 0;
-    return SRS.dueIds().length > 0 || (SRS.newLeftToday() > 0 && SRS.newIds(1).length > 0);
+    if (o.mode === 'review' || o.mode === 'mix') return SRS.learnedCount() > 0;   // 可以“再来一组”
+    return SRS.newLeftToday() > 0 && SRS.newIds(1).length > 0;
   }
 
   function renderEnd() {
@@ -1017,13 +1010,13 @@
       var log = Store.getLog();
       body = '<p class="end-line">今天看了 ' + log.cards + ' 个词 · 新词 ' + log.newWords + ' · 复习 ' + Math.max(0, log.cards - log.newWords) + '</p>';
     }
-    // 复习：还剩多少个到期的词
-    var contLabel = '继续', left = 0;
+    // 复习：今天这一组做完了 → 可以再来一组（另外混合 20 个）
+    var contLabel = '继续';
     var om = S.opts.mode;
-    if (more && (om === 'review' || om === 'unit-review')) {
-      left = (om === 'review' ? SRS.dueIds() : SRS.dueIds(null, S.opts.unitId)).length;
-      contLabel = '再复习 ' + batchOf(left) + ' 个';
-      body += '<p class="hint">还有 ' + left + ' 个词等着复习，不急，可以明天再来。</p>';
+    if (om === 'review' || om === 'mix') {
+      var dd = SRS.daily();
+      if (om === 'review' && !dd.left.length) body += '<p class="hint">今天的 ' + dd.total + ' 个复习都做完了。</p>';
+      contLabel = '再来一组';
     }
     setSession('<div class="s-wrap"><div class="s-top"><button class="icon-btn" data-act="exit" aria-label="关闭">' + I.close + '</button>' +
       '<div class="s-progress"><i style="width:100%"></i></div><div class="s-count">完成</div></div>' +
@@ -1041,7 +1034,10 @@
     if (S.peek >= 0) S.peek = -1;
     if (S.side === 'back' && S.pending) sbCommit();
     S.words.forEach(function (x) {
-      if (!x.done && x.missed) { x.done = true; SRS.grade(x.id, x.type === 'new' ? 'newMissed' : 'again'); }
+      if (!x.done && x.missed) {
+        x.done = true; SRS.grade(x.id, x.type === 'new' ? 'newMissed' : 'again');
+        if (S.opts.mode === 'review') SRS.dailyDone(x.id);
+      }
     });
   }
 
@@ -1070,7 +1066,7 @@
   var Sfx = Ene.Sfx || null;
   var gestureEvent = null; // 当前正在处理的用户操作（给结束页的“叮—咚”判断是不是真的用户操作）
   function markGesture(e) { gestureEvent = e; setTimeout(function () { if (gestureEvent === e) gestureEvent = null; }, 0); }
-  var TAP_ACTS = ['next', 'prev', 'start', 'extra', 'review', 'pick-book', 'unit-learn', 'unit-review', 'continue', 'exit',
+  var TAP_ACTS = ['next', 'prev', 'start', 'extra', 'review', 'pick-book', 'unit-learn', 'review-mix', 'continue', 'exit',
     'set', 'conj', 'cj-tab', 'cj-close', 'toggle-autoplay', 'toggle-sound', 'toggle-vibrate', 'cloud-open', 'voice-diag-open'];
   document.addEventListener('click', function (e) {
     markGesture(e);
@@ -1095,7 +1091,7 @@
       case 'review': startSession({ mode: 'review' }); break;
       case 'pick-book': pickBook(el.getAttribute('data-v')); break;
       case 'unit-learn': startSession({ mode: 'unit', unitId: el.getAttribute('data-unit') }); break;
-      case 'unit-review': startSession({ mode: 'unit-review', unitId: el.getAttribute('data-unit') }); break;
+      case 'review-mix': startSession({ mode: 'mix' }); break;
       case 'row': { // 单元页：点一行 = 读这个词 + 展开 / 收起例句
         el.classList.toggle('open');
         var rw = Data.word(el.getAttribute('data-id'));
@@ -1132,8 +1128,7 @@
         Store.setSetting(k, v);
         if (k === 'rate') Speech.speak('Hola, ¿cómo estás?', v, 'sentence');
         if (k === 'theme') applyTheme(v);
-        if (k === 'reviewBatch') { if (currentTab === 'review') renderReview(); else renderHome(); }
-        else renderMe();
+        renderMe();
         break;
       }
       case 'toggle-autoplay': Store.setSetting('autoplay', !Store.settings().autoplay); renderMe(); break;
@@ -1163,7 +1158,9 @@
       case 'continue': {
         var o = S.opts;
         S = null;
-        startSession(o.mode === 'all' ? { mode: 'all' } : o);
+        startSession(o.mode === 'all' ? { mode: 'all' }
+          : o.mode === 'review' && SRS.daily().left.length ? { mode: 'review' }
+          : o.mode === 'review' || o.mode === 'mix' ? { mode: 'mix' } : o);
         if (!S) exitSession();
         break;
       }
